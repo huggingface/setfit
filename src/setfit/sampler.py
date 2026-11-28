@@ -12,13 +12,14 @@ logging.set_verbosity_info()
 logger = logging.get_logger(__name__)
 
 
-def shuffle_combinations(iterable: Iterable, replacement: bool = True) -> Generator:
+def shuffle_combinations(iterable: Iterable, replacement: bool = True, seed: int = 42) -> Generator:
     """Generates shuffled pair combinations for any iterable data provided.
 
     Args:
         iterable: data to generate pair combinations from
         replacement: enable to include combinations of same samples,
             equivalent to itertools.combinations_with_replacement
+        seed: seed for the order in which the pairs are shuffled
 
     Returns:
         Generator of shuffled pairs as a tuple
@@ -26,7 +27,7 @@ def shuffle_combinations(iterable: Iterable, replacement: bool = True) -> Genera
     n = len(iterable)
     k = 1 if not replacement else 0
     idxs = np.stack(np.triu_indices(n, k), axis=-1)
-    for i in np.random.RandomState(seed=42).permutation(len(idxs)):
+    for i in np.random.RandomState(seed=seed).permutation(len(idxs)):
         _idx, idx = idxs[i, :]
         yield iterable[_idx], iterable[idx]
 
@@ -40,6 +41,7 @@ class ContrastiveDataset(IterableDataset):
         num_iterations: Optional[None] = None,
         sampling_strategy: str = "oversampling",
         max_pairs: int = -1,
+        seed: int = 42,
     ) -> None:
         """Generates positive and negative text pairs for contrastive learning.
 
@@ -52,6 +54,8 @@ class ContrastiveDataset(IterableDataset):
                 where n_pairs = n_iterations * n_sentences * 2 (for pos & neg pairs)
             max_pairs: If not -1, then we only sample pairs until we have certainly reached
                 max_pairs pairs.
+            seed: seed for the order in which pairs are drawn, and so for which pairs are
+                kept when max_pairs is set.
         """
         super().__init__()
         self.pos_index = 0
@@ -62,6 +66,7 @@ class ContrastiveDataset(IterableDataset):
         self.labels = labels
         self.sentence_labels = list(zip(self.sentences, self.labels))
         self.max_pos_or_neg = -1 if max_pairs == -1 else max_pairs // 2
+        self.seed = seed
 
         if multilabel:
             self.generate_multilabel_pairs()
@@ -88,7 +93,7 @@ class ContrastiveDataset(IterableDataset):
             raise ValueError("Invalid sampling strategy. Must be one of 'unique', 'oversampling', or 'undersampling'.")
 
     def generate_pairs(self) -> None:
-        for (_text, _label), (text, label) in shuffle_combinations(self.sentence_labels):
+        for (_text, _label), (text, label) in shuffle_combinations(self.sentence_labels, seed=self.seed):
             is_positive = _label == label
             is_positive_full = self.max_pos_or_neg != -1 and len(self.pos_pairs) >= self.max_pos_or_neg
             is_negative_full = self.max_pos_or_neg != -1 and len(self.neg_pairs) >= self.max_pos_or_neg
@@ -103,7 +108,7 @@ class ContrastiveDataset(IterableDataset):
                 break
 
     def generate_multilabel_pairs(self) -> None:
-        for (_text, _label), (text, label) in shuffle_combinations(self.sentence_labels):
+        for (_text, _label), (text, label) in shuffle_combinations(self.sentence_labels, seed=self.seed):
             # logical_and checks if labels are both set for each class
             is_positive = any(np.logical_and(_label, label))
             is_positive_full = self.max_pos_or_neg != -1 and len(self.pos_pairs) >= self.max_pos_or_neg
@@ -155,6 +160,7 @@ class ContrastiveDistillationDataset(ContrastiveDataset):
         num_iterations: Optional[None] = None,
         sampling_strategy: str = "oversampling",
         max_pairs: int = -1,
+        seed: int = 42,
     ) -> None:
         self.cos_sim_matrix = cos_sim_matrix
         super().__init__(
@@ -164,6 +170,7 @@ class ContrastiveDistillationDataset(ContrastiveDataset):
             num_iterations=num_iterations,
             sampling_strategy=sampling_strategy,
             max_pairs=max_pairs,
+            seed=seed,
         )
         # Internally we store all pairs in pos_pairs, regardless of sampling strategy.
         # After all, without labels, there isn't much of a strategy.
@@ -176,7 +183,7 @@ class ContrastiveDistillationDataset(ContrastiveDataset):
             self.len_pos_pairs = len(self.pos_pairs)
 
     def generate_pairs(self) -> None:
-        for (text_one, id_one), (text_two, id_two) in shuffle_combinations(self.sentence_labels):
+        for (text_one, id_one), (text_two, id_two) in shuffle_combinations(self.sentence_labels, seed=self.seed):
             self.pos_pairs.append(
                 {"sentence_1": text_one, "sentence_2": text_two, "label": self.cos_sim_matrix[id_one][id_two]}
             )

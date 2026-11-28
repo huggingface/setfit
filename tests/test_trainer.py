@@ -622,3 +622,17 @@ def test_trainer_report_to(model: SetFitModel) -> None:
 def test_trainer_warmup_proportion(model: SetFitModel) -> None:
     trainer = Trainer(model, args=TrainingArguments(warmup_proportion=0.25))
     assert trainer.st_trainer.args.get_warmup_steps(100) == 25
+
+
+def test_trainer_pair_selection_follows_seed(model: SetFitModel):
+    texts = [f"text {i}" for i in range(40)]
+    labels = [i % 4 for i in range(40)]
+    trainer = Trainer(model=model)
+
+    def pairs(seed: int):
+        args = TrainingArguments(sampling_strategy="unique", seed=seed)
+        dataset, _ = trainer.get_dataset(texts, labels, args=args, max_pairs=20)
+        return {(row["sentence_1"], row["sentence_2"]) for row in dataset}
+
+    assert pairs(0) == pairs(0)
+    assert pairs(0) != pairs(1)
