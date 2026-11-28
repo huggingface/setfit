@@ -43,3 +43,16 @@ def test_sentence_pairs_generation_multilabel(
 
     pairs = [i for i in data_sampler]
     assert len(pairs) == expected_pos_pairs + expected_neg_pairs
+
+
+def test_pair_selection_follows_seed():
+    sentences = [f"sent {i}" for i in range(40)]
+    labels = [i % 4 for i in range(40)]
+
+    def pairs(**kwargs):
+        data_sampler = ContrastiveDataset(sentences, labels, False, sampling_strategy="unique", max_pairs=20, **kwargs)
+        return [(pair["sentence_1"], pair["sentence_2"]) for pair in data_sampler]
+
+    assert pairs() == pairs(seed=42)
+    assert pairs(seed=0) == pairs(seed=0)
+    assert set(pairs(seed=0)) != set(pairs(seed=1))

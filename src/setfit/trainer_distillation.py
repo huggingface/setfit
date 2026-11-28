@@ -91,7 +91,12 @@ class DistillationTrainer(Trainer):
         cos_sim_matrix = util.cos_sim(x_embd_student, x_embd_student)
 
         data_sampler = ContrastiveDistillationDataset(
-            list(x), cos_sim_matrix, args.num_iterations, args.sampling_strategy, max_pairs=max_pairs
+            list(x),
+            cos_sim_matrix,
+            args.num_iterations,
+            args.sampling_strategy,
+            max_pairs=max_pairs,
+            seed=args.seed,
         )
         dataset = Dataset.from_list(list(data_sampler))
         loss = args.loss(self.model.model_body)
