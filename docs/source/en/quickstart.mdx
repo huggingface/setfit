@@ -134,7 +134,7 @@ Feel free to experiment with increasing the number of samples per class to obser
 
 ### Saving a 🤗 SetFit model
 
-After training, you can save a 🤗 SetFit model to your local filesystem or to the Hugging Face Hub. Save a model to a local directory using [`SetFitModel.save_pretrained`] by providing a `save_directory`:
+The `checkpoint-*` directories in `output_dir` contain the sentence encoder from the embedding phase. [`Trainer.train`] then fits the classification head. After it finishes, use [`SetFitModel.save_pretrained`] to save the encoder and fitted head together for inference:
 
 ```py
 >>> model.save_pretrained("setfit-bge-small-v1.5-sst2-8-shot")
