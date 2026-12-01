@@ -142,7 +142,8 @@ class TrainingArguments:
             before reaching the set number of steps when all data is exhausted.
 
         save_strategy (`str` or [`~transformers.trainer_utils.IntervalStrategy`], *optional*, defaults to `"steps"`):
-            The checkpoint save strategy to adopt during training. Possible values are:
+            The checkpoint save strategy for the embedding phase. After [`Trainer.train`] fits the classifier,
+            use [`SetFitModel.save_pretrained`] to save the complete model for inference. Possible values are:
 
                 - `"no"`: No save is done during training.
                 - `"epoch"`: Save is done at the end of each epoch.
