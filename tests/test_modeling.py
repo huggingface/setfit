@@ -359,3 +359,63 @@ def test_predict_proba_multi_output(use_differentiable_head: bool) -> None:
     outputs = model.predict_proba(["That was cool!"] * 3, as_numpy=True)
     assert isinstance(outputs, np.ndarray)
     assert outputs.shape == (3, 2, 2)
+
+
+def test_pickle_warning_suppressed_for_local_model_head(tmp_path):
+    """Loading model_head.pkl from a local directory must not emit a FutureWarning."""
+    import warnings
+
+    model = SetFitModel.from_pretrained("sentence-transformers/paraphrase-albert-small-v2")
+    model.save_pretrained(str(tmp_path.absolute()))
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        SetFitModel.from_pretrained(str(tmp_path.absolute()))
+
+    pickle_warnings = [w for w in caught if issubclass(w.category, FutureWarning) and "pickle" in str(w.message).lower()]
+    assert len(pickle_warnings) == 0, "Expected no FutureWarning about pickle for a local model load"
+
+
+def test_pickle_warning_emitted_for_remote_model_head(tmp_path):
+    """Loading model_head.pkl from the Hub must emit a FutureWarning when trust_remote_code=False."""
+    import warnings
+    from unittest.mock import patch
+
+    import joblib
+
+    # Save a legitimate local model head to serve as the mock Hub download
+    base_model = SetFitModel.from_pretrained("sentence-transformers/paraphrase-albert-small-v2")
+    local_head_path = str(tmp_path / MODEL_HEAD_NAME)
+    joblib.dump(base_model.model_head, local_head_path)
+
+    # Patch hf_hub_download so that the Hub branch is taken but returns our local file
+    with patch("setfit.modeling.hf_hub_download", return_value=local_head_path):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            SetFitModel.from_pretrained("sentence-transformers/paraphrase-albert-small-v2")
+
+    pickle_warnings = [w for w in caught if issubclass(w.category, FutureWarning) and "pickle" in str(w.message).lower()]
+    assert len(pickle_warnings) == 1, "Expected exactly one FutureWarning about pickle for a remote model head load"
+
+
+def test_pickle_warning_suppressed_with_trust_remote_code(tmp_path):
+    """Setting trust_remote_code=True must suppress the FutureWarning about pickle."""
+    import warnings
+    from unittest.mock import patch
+
+    import joblib
+
+    base_model = SetFitModel.from_pretrained("sentence-transformers/paraphrase-albert-small-v2")
+    local_head_path = str(tmp_path / MODEL_HEAD_NAME)
+    joblib.dump(base_model.model_head, local_head_path)
+
+    with patch("setfit.modeling.hf_hub_download", return_value=local_head_path):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            SetFitModel.from_pretrained(
+                "sentence-transformers/paraphrase-albert-small-v2",
+                trust_remote_code=True,
+            )
+
+    pickle_warnings = [w for w in caught if issubclass(w.category, FutureWarning) and "pickle" in str(w.message).lower()]
+    assert len(pickle_warnings) == 0, "Expected no FutureWarning about pickle when trust_remote_code=True"

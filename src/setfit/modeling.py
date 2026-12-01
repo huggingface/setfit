@@ -797,6 +797,7 @@ class SetFitModel(ModelHubMixin):
                     model_kwargs[setting] = value
 
         # Try to load a model head file
+        is_remote_model_head = False
         if os.path.isdir(model_id):
             if MODEL_HEAD_NAME in os.listdir(model_id):
                 model_head_file = os.path.join(model_id, MODEL_HEAD_NAME)
@@ -810,6 +811,7 @@ class SetFitModel(ModelHubMixin):
         else:
             try:
                 model_head_file = hf_hub_download(filename=MODEL_HEAD_NAME, **download_kwargs)
+                is_remote_model_head = True
             except (HfHubHTTPError, EntryNotFoundError):
                 logger.info(
                     f"{MODEL_HEAD_NAME} not found on HuggingFace Hub, initialising classification head with random weights."
@@ -820,6 +822,15 @@ class SetFitModel(ModelHubMixin):
         model_card_data: SetFitModelCardData = model_kwargs.pop("model_card_data", SetFitModelCardData())
 
         if model_head_file is not None:
+            if is_remote_model_head and not trust_remote_code:
+                warnings.warn(
+                    f"`{MODEL_HEAD_NAME}` is loaded from a remote Hub repository using Python's pickle-based "
+                    "serialization (`joblib`). Loading pickle files from untrusted sources can execute arbitrary "
+                    "code. Only load SetFit models from sources you trust. To suppress this warning, pass "
+                    "`trust_remote_code=True`.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
             model_head = joblib.load(model_head_file)
             if isinstance(model_head, torch.nn.Module):
                 model_head.to(device)
@@ -898,7 +909,9 @@ if cut_index != -1:
             trust_remote_code (`bool`, defaults to `False`): Whether or not to allow for custom Sentence Transformers
                 models defined on the Hub in their own modeling files. This option should only be set to True for
                 repositories you trust and in which you have read the code, as it will execute code present on
-                the Hub on your local machine. Defaults to False.
+                the Hub on your local machine. When `False` (the default), a `FutureWarning` is emitted whenever
+                `model_head.pkl` is loaded from a remote Hub repository, because pickle-based deserialization can
+                execute arbitrary code. Set to `True` only for sources you trust. Defaults to False.
 
         Example::
 
