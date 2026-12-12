@@ -11,6 +11,7 @@ from transformers.modeling_utils import PreTrainedModel
 
 from setfit.compat import Dense
 from setfit.exporters.utils import mean_pooling
+from setfit.modeling import SetFitHead
 
 
 class OnnxSetFitModel(torch.nn.Module):
@@ -64,24 +65,42 @@ class OnnxSetFitModel(torch.nn.Module):
         return out
 
 
-def export_onnx_setfit_model(setfit_model: OnnxSetFitModel, inputs, output_path, opset: int = 12):
-    """Export the `OnnxSetFitModel`.
+class _OnnxSetFitClassifier(torch.nn.Module):
+    def __init__(self, model_body: SentenceTransformer, model_head: SetFitHead, input_names):
+        super().__init__()
+        self.model_body = model_body
+        self.model_head = model_head
+        self.input_names = tuple(input_names)
 
-    This exports the model created by the `OnnxSetFitModel` wrapper using `torch.onnx.export`.
+    def forward(self, *inputs):
+        features = dict(zip(self.input_names, inputs))
+        embeddings = self.model_body(features)["sentence_embedding"]
+        logits, probabilities = self.model_head(embeddings)
+        return logits, probabilities, self.model_head._predict_from_proba(probabilities)
+
+
+def export_onnx_setfit_model(
+    setfit_model: torch.nn.Module,
+    inputs,
+    output_path,
+    opset: int = 12,
+    input_names=("input_ids", "attention_mask", "token_type_ids"),
+    output_names=("logits",),
+):
+    """Export a SetFit model wrapper with dynamic batch and sequence dimensions.
 
     Args:
-        setfit_model (`OnnxSetFitModel`): The `OnnxSetFitModel` we want to export to .onnx format.
+        setfit_model (`torch.nn.Module`): The wrapped model to export to .onnx format.
         inputs (`Dict[str, torch.Tensor]`): The inputs we would hypothetically pass to the model. These are
             generated using a tokenizer.
         output_path (`str`): The local path to save the onnx model to.
         opset (`int`): The ONNX opset to use for the export.  Defaults to 12.
+        input_names: The names of the wrapper's input tensors, in positional order.
+        output_names: The names of the wrapper's output tensors, in positional order.
     """
-    input_names = list(inputs.keys())
-    output_names = ["logits"]
-
     # Setup the dynamic axes for onnx conversion.
     dynamic_axes_input = {}
-    for input_name in input_names:
+    for input_name in inputs:
         dynamic_axes_input[input_name] = {0: "batch_size", 1: "sequence"}
 
     dynamic_axes_output = {}
@@ -104,7 +123,7 @@ def export_onnx_setfit_model(setfit_model: OnnxSetFitModel, inputs, output_path,
             args=args,
             f=output_path,
             opset_version=opset,
-            input_names=["input_ids", "attention_mask", "token_type_ids"],
+            input_names=input_names,
             output_names=output_names,
             dynamic_axes={**dynamic_axes_input, **dynamic_axes_output},
             **export_kwargs,
@@ -184,6 +203,10 @@ def export_onnx(
 ) -> None:
     """Export a PyTorch backed SetFit model to ONNX Intermediate Representation.
 
+    A `SetFitHead` export returns `logits`, `probabilities`, and `label` in that order.
+    Request `session.run(["label"], inputs)` for class IDs or multi-label indicators.
+    Use the model body's tokenizer with its default input names.
+
     Args:
         model_body (`SentenceTransformer`): The model_body from a SetFit model body. This should be a
             SentenceTransformer.
@@ -213,16 +236,30 @@ def export_onnx(
         max_length=max_length,
         padding="max_length",
         return_attention_mask=True,
-        return_token_type_ids=True,
         return_tensors="pt",
     )
+    if not isinstance(model_head, SetFitHead):
+        tokenizer_kwargs["return_token_type_ids"] = True
     dummy_sample = "It's a test."
     dummy_inputs = tokenizer(dummy_sample, **tokenizer_kwargs)
 
     # Check to see if the model uses a sklearn head or a torch dense layer.
     if isinstance(model_head, Dense):
-        setfit_model = OnnxSetFitModel(transformer, lambda x: model_pooler(x)["sentence_embedding"], model_head).cpu()
-        export_onnx_setfit_model(setfit_model, dummy_inputs, output_path, opset)
+        if isinstance(model_head, SetFitHead):
+            setfit_model = _OnnxSetFitClassifier(model_body, model_head, dummy_inputs.keys()).cpu()
+            export_onnx_setfit_model(
+                setfit_model,
+                dummy_inputs,
+                output_path,
+                opset,
+                input_names=setfit_model.input_names,
+                output_names=("logits", "probabilities", "label"),
+            )
+        else:
+            setfit_model = OnnxSetFitModel(
+                transformer, lambda x: model_pooler(x)["sentence_embedding"], model_head
+            ).cpu()
+            export_onnx_setfit_model(setfit_model, dummy_inputs, output_path, opset)
 
         # store meta data of the tokenizer for getting the correct tokenizer during inference
         onnx_setfit_model = onnx.load(output_path)
