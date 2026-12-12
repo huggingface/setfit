@@ -147,8 +147,9 @@ class SetFitHead(Dense):
         return self(x_test)[1]
 
     def predict(self, x_test: torch.Tensor) -> torch.Tensor:
-        probs = self.predict_proba(x_test)
+        return self._predict_from_proba(self.predict_proba(x_test))
 
+    def _predict_from_proba(self, probs: torch.Tensor) -> torch.Tensor:
         if self.multitarget:
             return torch.where(probs >= 0.5, 1, 0)
         return torch.argmax(probs, dim=-1)

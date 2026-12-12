@@ -3,13 +3,12 @@ import os
 import numpy as np
 import onnxruntime
 import pytest
+import torch
+from sentence_transformers.models import Normalize
 from transformers import AutoTokenizer
 
 from setfit import SetFitModel
-from setfit.data import get_templated_dataset
 from setfit.exporters.onnx import export_onnx
-from setfit.trainer import Trainer
-from setfit.training_args import TrainingArguments
 
 
 @pytest.mark.parametrize(
@@ -62,66 +61,34 @@ def test_export_onnx_sklearn_head(model_path, input_text):
         os.remove(output_path)
 
 
-@pytest.mark.skip("ONNX exporting of SetFit model with Torch head not yet supported.")
-@pytest.mark.parametrize("out_features", [1, 2, 3])
-def test_export_onnx_torch_head(out_features):
-    """Test that the exported `ONNX` model returns the same predictions as the original model."""
-    dataset = get_templated_dataset(reference_dataset="SetFit/SentEval-CR")
-    model_path = "sentence-transformers/paraphrase-albert-small-v2"
+@pytest.mark.parametrize("architecture, multitarget", [("bert", False), ("mpnet", True)])
+def test_export_onnx_torch_head(tmp_path, architecture, multitarget):
     model = SetFitModel.from_pretrained(
-        model_path, use_differentiable_head=True, head_params={"out_features": out_features}
+        f"hf-internal-testing/tiny-random-{architecture}",
+        use_differentiable_head=True,
+        multi_target_strategy="multi-output" if multitarget else None,
+        head_params={"out_features": 3},
+        device="cpu",
     )
+    model.model_body.max_seq_length = 16
+    model.model_body.add_module("normalize", Normalize())
+    # Include a probability of exactly 0.5 at the multi-label decision boundary.
+    with torch.no_grad():
+        model.model_head.linear.weight[0].zero_()
+        model.model_head.linear.bias[0].zero_()
 
-    args = TrainingArguments(
-        num_iterations=15,
-        num_epochs=(1, 15),
-        batch_size=16,
-        body_learning_rate=(2e-5, 1e-5),
-        head_learning_rate=1e-2,
-        l2_weight=0.0,
-        end_to_end=True,
-    )
-    trainer = Trainer(
-        model=model,
-        args=args,
-        train_dataset=dataset,
-        eval_dataset=dataset,
-        column_mapping={"text": "text", "label": "label"},
-    )
-    trainer.train()
+    output_path = tmp_path / "model.onnx"
+    export_onnx(model.model_body, model.model_head, opset=17, output_path=str(output_path))
+    session = onnxruntime.InferenceSession(str(output_path), providers=["CPUExecutionProvider"])
+    assert [output.name for output in session.get_outputs()] == ["logits", "probabilities", "label"]
 
-    # Export the sklearn based model
-    output_path = "model.onnx"
-    try:
-        export_onnx(model.model_body, model.model_head, opset=12, output_path=output_path)
-
-        # Check that the model was saved.
-        assert output_path in os.listdir(), "Model not saved to output_path"
-
-        # Run inference using the original model.
-        input_text = ["i loved the spiderman movie!", "pineapple on pizza is the worst 🤮"]
-        pytorch_preds = model(input_text)
-
-        # Run inference using the exported onnx model.
-        tokenizer = AutoTokenizer.from_pretrained(model_path)
-        inputs = tokenizer(
-            input_text,
-            padding=True,
-            truncation=True,
-            return_attention_mask=True,
-            return_token_type_ids=True,
-            return_tensors="np",
+    for texts in (["a short text"], ["a short text", "a different and longer sentence"]):
+        inputs = model.model_body.tokenizer(texts, padding=True, truncation=True, max_length=16, return_tensors="np")
+        logits, probabilities, labels = session.run(
+            None, {name: values.astype("int64") for name, values in inputs.items()}
         )
-        # Map inputs to int64 from int32
-        inputs = {key: value.astype("int64") for key, value in inputs.items()}
-
-        session = onnxruntime.InferenceSession(output_path)
-
-        onnx_preds = session.run(None, dict(inputs))[0]
-
-        # Compare the results and ensure that we get the same predictions.
-        assert np.array_equal(onnx_preds, pytorch_preds)
-
-    finally:
-        # Cleanup the model.
-        os.remove(output_path)
+        with torch.no_grad():
+            expected_logits, _ = model.model_head(model.encode(texts))
+        np.testing.assert_allclose(logits, expected_logits.numpy(), atol=1e-5)
+        np.testing.assert_allclose(probabilities, model.predict_proba(texts, as_numpy=True), atol=1e-5)
+        np.testing.assert_array_equal(labels, model.predict(texts, as_numpy=True, use_labels=False))
