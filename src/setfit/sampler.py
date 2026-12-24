@@ -40,6 +40,7 @@ class ContrastiveDataset(IterableDataset):
         num_iterations: Optional[None] = None,
         sampling_strategy: str = "oversampling",
         max_pairs: int = -1,
+        include_self_pairs: bool = True,
     ) -> None:
         """Generates positive and negative text pairs for contrastive learning.
 
@@ -52,12 +53,14 @@ class ContrastiveDataset(IterableDataset):
                 where n_pairs = n_iterations * n_sentences * 2 (for pos & neg pairs)
             max_pairs: If not -1, then we only sample pairs until we have certainly reached
                 max_pairs pairs.
+            include_self_pairs: Allow pairing a training example with itself.
         """
         super().__init__()
         self.pos_index = 0
         self.neg_index = 0
         self.pos_pairs = []
         self.neg_pairs = []
+        self.include_self_pairs = include_self_pairs
         self.sentences = sentences
         self.labels = labels
         self.sentence_labels = list(zip(self.sentences, self.labels))
@@ -67,6 +70,12 @@ class ContrastiveDataset(IterableDataset):
             self.generate_multilabel_pairs()
         else:
             self.generate_pairs()
+
+        if not include_self_pairs and (not self.pos_pairs or not self.neg_pairs):
+            raise ValueError(
+                "Excluding self-pairs requires both positive and negative pairs from distinct examples. "
+                "Provide more examples or set include_self_pairs=True."
+            )
 
         if num_iterations is not None and num_iterations > 0:
             self.len_pos_pairs = num_iterations * len(self.sentences)
@@ -88,7 +97,9 @@ class ContrastiveDataset(IterableDataset):
             raise ValueError("Invalid sampling strategy. Must be one of 'unique', 'oversampling', or 'undersampling'.")
 
     def generate_pairs(self) -> None:
-        for (_text, _label), (text, label) in shuffle_combinations(self.sentence_labels):
+        for (_text, _label), (text, label) in shuffle_combinations(
+            self.sentence_labels, replacement=self.include_self_pairs
+        ):
             is_positive = _label == label
             is_positive_full = self.max_pos_or_neg != -1 and len(self.pos_pairs) >= self.max_pos_or_neg
             is_negative_full = self.max_pos_or_neg != -1 and len(self.neg_pairs) >= self.max_pos_or_neg
@@ -103,7 +114,9 @@ class ContrastiveDataset(IterableDataset):
                 break
 
     def generate_multilabel_pairs(self) -> None:
-        for (_text, _label), (text, label) in shuffle_combinations(self.sentence_labels):
+        for (_text, _label), (text, label) in shuffle_combinations(
+            self.sentence_labels, replacement=self.include_self_pairs
+        ):
             # logical_and checks if labels are both set for each class
             is_positive = any(np.logical_and(_label, label))
             is_positive_full = self.max_pos_or_neg != -1 and len(self.pos_pairs) >= self.max_pos_or_neg
