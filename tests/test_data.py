@@ -14,6 +14,7 @@ from setfit.data import (
     create_fewshot_splits,
     create_fewshot_splits_multilabel,
     create_samples,
+    create_samples_multilabel,
     get_templated_dataset,
     sample_dataset,
 )
@@ -233,3 +234,16 @@ def test_preserve_features() -> None:
     dataset = dataset.class_encode_column(label_column)
     train_dataset = sample_dataset(dataset, label_column=label_column, num_samples=8)
     assert train_dataset.features[label_column] == dataset.features[label_column]
+
+
+def test_sample_literal_labels():
+    df = pd.DataFrame({"text": list("abcdef"), "label": ["01", "1", "01", "1", "two words", "two words"]})
+    samples = create_samples(df, sample_size=1, seed=0)
+    assert samples["label"].tolist() == ["01", "1", "two words"]
+    pd.testing.assert_frame_equal(samples, create_samples(df, sample_size=1, seed=0))
+
+
+def test_sample_multilabel_column_names():
+    df = pd.DataFrame({"text": ["a", "b", "c"], "new york": [1, 1, 0], "non-fiction": [0, 1, 0]})
+    samples = create_samples_multilabel(df, sample_size=2, seed=0)
+    pd.testing.assert_frame_equal(samples, df.iloc[:2])

@@ -135,7 +135,7 @@ def create_samples(df: pd.DataFrame, sample_size: int, seed: int) -> pd.DataFram
     """Samples a DataFrame to create an equal number of samples per class (when possible)."""
     examples = []
     for label in df["label"].unique():
-        subset = df.query(f"label == {label}")
+        subset = df.loc[df["label"] == label]
         if len(subset) > sample_size:
             examples.append(subset.sample(sample_size, random_state=seed, replace=False))
         else:
@@ -187,7 +187,7 @@ def create_samples_multilabel(df: pd.DataFrame, sample_size: int, seed: int) -> 
     examples = []
     column_labels = [_col for _col in df.columns.tolist() if _col != "text"]
     for label in column_labels:
-        subset = df.query(f"{label} == 1")
+        subset = df.loc[df[label] == 1]
         if len(subset) > sample_size:
             examples.append(subset.sample(sample_size, random_state=seed, replace=False))
         else:
