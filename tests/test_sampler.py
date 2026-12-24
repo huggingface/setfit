@@ -43,3 +43,29 @@ def test_sentence_pairs_generation_multilabel(
 
     pairs = [i for i in data_sampler]
     assert len(pairs) == expected_pos_pairs + expected_neg_pairs
+
+
+@pytest.mark.parametrize("strategy, expected", [("unique", 6), ("undersampling", 4), ("oversampling", 8)])
+@pytest.mark.parametrize("multilabel", [False, True])
+def test_exclude_self_pairs(strategy, expected, multilabel):
+    labels = [[1, 0], [1, 0], [0, 1], [0, 1]] if multilabel else [0, 0, 1, 1]
+    pairs = list(
+        ContrastiveDataset(list("abcd"), labels, multilabel, sampling_strategy=strategy, include_self_pairs=False)
+    )
+    assert len(pairs) == expected
+    assert all(pair["sentence_1"] != pair["sentence_2"] for pair in pairs)
+    assert {pair["sentence_1"] + pair["sentence_2"] for pair in pairs if pair["label"]} == {"ab", "cd"}
+
+
+def test_distinct_examples_with_identical_text():
+    pairs = list(
+        ContrastiveDataset(["a", "a", "b"], [0, 0, 1], False, sampling_strategy="unique", include_self_pairs=False)
+    )
+    assert len(pairs) == 3
+    assert sum(pair["label"] for pair in pairs) == 1
+
+
+@pytest.mark.parametrize("labels", [[0, 1, 2], [0, 0, 0]])
+def test_excluding_self_pairs_requires_both_pair_types(labels):
+    with pytest.raises(ValueError, match="include_self_pairs"):
+        ContrastiveDataset(list("abc"), labels, False, include_self_pairs=False)
