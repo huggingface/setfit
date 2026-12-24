@@ -359,3 +359,28 @@ def test_predict_proba_multi_output(use_differentiable_head: bool) -> None:
     outputs = model.predict_proba(["That was cool!"] * 3, as_numpy=True)
     assert isinstance(outputs, np.ndarray)
     assert outputs.shape == (3, 2, 2)
+
+
+@pytest.mark.parametrize("bias", [True, False])
+def test_lazy_head_initialization(bias):
+    head = SetFitHead(out_features=3, bias=bias, device="cpu")
+    inputs = torch.randn(4, 5)
+    logits, probabilities = head(inputs)
+    assert logits.shape == (4, 3)
+    torch.testing.assert_close(probabilities.sum(dim=1), torch.ones(4))
+    if bias:
+        torch.testing.assert_close(head.linear.bias, torch.full((3,), 0.01))
+    else:
+        assert head.linear.bias is None
+    head.get_loss_fn()(logits, torch.tensor([0, 1, 2, 1])).backward()
+    assert torch.isfinite(head.linear.weight.grad).all()
+    torch.testing.assert_close(head(inputs)[0], logits)
+
+
+@pytest.mark.parametrize("bias", [True, False])
+def test_lazy_head_preserves_loaded_weights(bias):
+    original = SetFitHead(in_features=5, bias=bias, device="cpu")
+    restored = SetFitHead(bias=bias, device="cpu")
+    restored.load_state_dict(original.state_dict())
+    inputs = torch.randn(3, 5)
+    torch.testing.assert_close(restored(inputs)[0], original(inputs)[0])
