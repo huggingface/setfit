@@ -41,6 +41,9 @@ class TrainingArguments:
         max_steps (`int`, defaults to `-1`):
             If set to a positive number, the total number of training steps to perform. Overrides `num_epochs`.
             The training may stop before reaching the set number of steps when all data is exhausted.
+        include_self_pairs (`bool`, defaults to `True`):
+            Allow a training example to be paired with itself in supervised contrastive pair sampling.
+            Set to `False` only when distinct examples form both positive and negative pairs.
         sampling_strategy (`str`, defaults to `"oversampling"`):
             The sampling strategy of how to draw pairs in training. Possible values are:
 
@@ -221,6 +224,8 @@ class TrainingArguments:
     load_best_model_at_end: bool = False
     metric_for_best_model: Optional[str] = field(default="embedding_loss", repr=False)
     greater_is_better: bool = field(default=False, repr=False)
+
+    include_self_pairs: bool = True
 
     def __post_init__(self) -> None:
         # Set `self.embedding_batch_size` and `self.classifier_batch_size` using values from `self.batch_size`

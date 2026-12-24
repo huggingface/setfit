@@ -618,6 +618,7 @@ class Trainer(ColumnMappingMixin):
                 self.model.multi_target_strategy,
                 args.num_iterations,
                 args.sampling_strategy,
+                include_self_pairs=args.include_self_pairs,
                 max_pairs=max_pairs,
             )
             dataset = Dataset.from_list(list(data_sampler))
