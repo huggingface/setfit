@@ -35,6 +35,12 @@ MODEL_HEAD_NAME = "model_head.pkl"
 CONFIG_NAME = "config_setfit.json"
 
 
+class _LazySetFitLinear(nn.LazyLinear):
+    def reset_parameters(self) -> None:
+        if not self.has_uninitialized_params() and self.in_features != 0:
+            SetFitHead._init_weight(self)
+
+
 class SetFitHead(Dense):
     """
     A SetFit head that supports multi-class classification for end-to-end training.
@@ -83,7 +89,7 @@ class SetFitHead(Dense):
         if in_features is not None:
             self.linear = nn.Linear(in_features, out_features, bias=bias)
         else:
-            self.linear = nn.LazyLinear(out_features, bias=bias)
+            self.linear = _LazySetFitLinear(out_features, bias=bias)
 
         self.in_features = in_features
         self.out_features = out_features
@@ -94,7 +100,8 @@ class SetFitHead(Dense):
         self.multitarget = multitarget
 
         self.to(self._device)
-        self.apply(self._init_weight)
+        if in_features is not None:
+            self._init_weight(self.linear)
 
     def forward(
         self,
