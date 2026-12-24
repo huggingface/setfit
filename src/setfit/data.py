@@ -221,7 +221,7 @@ class SetFitDataset(TorchDataset):
             The tokenizer from `SetFitModel`'s body.
         max_length (`int`, defaults to `32`):
             The maximum token length a tokenizer can generate.
-            Will pad or truncate tokens when the number of tokens for a text is either smaller or larger than this value.
+            Truncates longer texts to this value. Shorter texts are padded to the longest text in each batch.
     """
 
     def __init__(
@@ -245,7 +245,7 @@ class SetFitDataset(TorchDataset):
         feature = self.tokenizer(
             self.x[idx],
             max_length=self.max_length,
-            padding="max_length",
+            padding=False,
             truncation=True,
             return_attention_mask="attention_mask" in self.tokenizer.model_input_names,
             return_token_type_ids="token_type_ids" in self.tokenizer.model_input_names,
@@ -267,7 +267,8 @@ class SetFitDataset(TorchDataset):
             labels.append(label)
 
         # convert to tensors
-        features = {k: torch.Tensor(v).int() for k, v in features.items()}
+        features = self.tokenizer.pad(features, padding=True, return_tensors="pt")
+        features = {k: v.int() for k, v in features.items()}
         labels = torch.Tensor(labels)
         labels = labels.long() if len(labels.size()) == 1 else labels.float()
         return features, labels
