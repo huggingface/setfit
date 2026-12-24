@@ -3,6 +3,7 @@ import string
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 from datasets import Dataset, load_dataset
 from torch.utils.data import DataLoader
 from transformers import AutoTokenizer
@@ -233,3 +234,30 @@ def test_preserve_features() -> None:
     dataset = dataset.class_encode_column(label_column)
     train_dataset = sample_dataset(dataset, label_column=label_column, num_samples=8)
     assert train_dataset.features[label_column] == dataset.features[label_column]
+
+
+@pytest.mark.parametrize(
+    "tokenizer_name",
+    ["sentence-transformers/paraphrase-albert-small-v2", "sentence-transformers/distiluse-base-multilingual-cased-v1"],
+)
+@pytest.mark.parametrize("multilabel", [False, True])
+def test_classifier_batch_padding(tokenizer_name, multilabel):
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
+    texts = ["A good movie.", "The performances were great and the story was memorable."]
+    labels = [[1, 0], [0, 1]] if multilabel else [0, 1]
+    dataset = SetFitDataset(texts, labels, tokenizer, max_length=32)
+    features, actual_labels = dataset.collate_fn([dataset[0], dataset[1]])
+    expected = tokenizer(texts, padding=True, truncation=True, max_length=32, return_tensors="pt")
+
+    assert features["input_ids"].shape[1] < 32
+    assert features["attention_mask"][0].sum() < features["attention_mask"][1].sum()
+    assert set(features) == set(tokenizer.model_input_names)
+    for key in features:
+        torch.testing.assert_close(features[key], expected[key].int())
+    torch.testing.assert_close(actual_labels, torch.tensor(labels, dtype=torch.float32 if multilabel else torch.int64))
+
+    truncated = SetFitDataset(texts, labels, tokenizer, max_length=5)
+    features, _ = truncated.collate_fn([truncated[0], truncated[1]])
+    expected = tokenizer(texts, padding=True, truncation=True, max_length=5, return_tensors="pt")
+    for key in features:
+        torch.testing.assert_close(features[key], expected[key].int())
